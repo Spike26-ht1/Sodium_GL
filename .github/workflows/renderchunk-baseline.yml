@@ -1,0 +1,43 @@
+name: RenderChunk baseline audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/renderer]
+    paths:
+      - 'tools/renderchunk_roundtrip.py'
+      - '.github/workflows/renderchunk-baseline.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Lazurite
+        run: python -m pip install lazurite==0.12.0
+      - name: Check baseline script
+        run: python -m py_compile tools/renderchunk_roundtrip.py
+      - name: Audit supplied reference
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MATERIAL_URL: ${{ secrets.RENDERCHUNK_REFERENCE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MATERIAL_URL" ]; then
+            echo "::error::Configure RENDERCHUNK_REFERENCE_URL with an authorized HTTPS reference."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/vanilla" "$RUNNER_TEMP/baseline"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 "$MATERIAL_URL" -o "$RUNNER_TEMP/vanilla/RenderChunk.material.bin"
+          python tools/renderchunk_roundtrip.py "$RUNNER_TEMP/vanilla/RenderChunk.material.bin" --output "$RUNNER_TEMP/baseline"
+      - name: Upload report only
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderchunk-baseline-report
+          path: ${{ runner.temp }}/baseline/report.json
+          if-no-files-found: warn
