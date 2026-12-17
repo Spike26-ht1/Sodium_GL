@@ -1,0 +1,51 @@
+name: RenderChunk R3 and Actor A1 reconstruction
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/renderer]
+    paths:
+      - 'tools/renderer_r3.py'
+      - 'tools/validate_renderer_r3.py'
+      - '.github/workflows/renderer-r3-actor-a1.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check generator syntax
+        run: python -m py_compile tools/renderer_r3.py tools/validate_renderer_r3.py
+      - name: Rebuild and compare original and candidate GLES interfaces
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          R2_URL: ${{ secrets.RENDERCHUNK_R2_URL }}
+          SOURCE_ZIP_URL: ${{ secrets.SODIUM_GL_SOURCE_ZIP_URL }}
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_URL" ] || [ -z "$SOURCE_ZIP_URL" ]; then
+            echo "::error::Configure both authorized HTTPS input URLs."
+            exit 1
+          fi
+          python -m pip install lazurite==0.13.0
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 "$R2_URL" -o "$RUNNER_TEMP/r2.mcpack"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 "$SOURCE_ZIP_URL" -o "$RUNNER_TEMP/source.zip"
+          python tools/renderer_r3.py "$RUNNER_TEMP/r2.mcpack" "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/r3"
+          python tools/validate_renderer_r3.py "$RUNNER_TEMP/r3"
+      - name: Upload audit reports only
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderer-r3-actor-a1-audit
+          path: |
+            ${{ runner.temp }}/r3/report.json
+            ${{ runner.temp }}/r3/egl-report.json
+          if-no-files-found: warn
