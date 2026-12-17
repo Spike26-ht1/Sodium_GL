@@ -1,0 +1,51 @@
+name: RenderChunk R2 reconstruction
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/renderer]
+    paths:
+      - 'tools/reconstruct_renderchunk.py'
+      - 'tools/validate_renderchunk_egl.py'
+      - '.github/workflows/renderchunk-r2.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install lazurite==0.13.0
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+      - name: Check generator syntax
+        run: python -m py_compile tools/reconstruct_renderchunk.py tools/validate_renderchunk_egl.py
+      - name: Reconstruct authorized R1 and compile all GLES stages
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          R1_URL: ${{ secrets.RENDERCHUNK_R1_URL }}
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          if [ -z "$R1_URL" ]; then
+            echo "::error::Configure RENDERCHUNK_R1_URL with an authorized HTTPS R1 input."
+            exit 1
+          fi
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 "$R1_URL" -o "$RUNNER_TEMP/r1.mcpack"
+          python tools/reconstruct_renderchunk.py "$RUNNER_TEMP/r1.mcpack" "$RUNNER_TEMP/r2"
+          python tools/validate_renderchunk_egl.py "$RUNNER_TEMP/r2"
+      - name: Upload validation reports only
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderchunk-r2-validation
+          path: |
+            ${{ runner.temp }}/r2/report.json
+            ${{ runner.temp }}/r2/egl-report.json
+          if-no-files-found: warn
