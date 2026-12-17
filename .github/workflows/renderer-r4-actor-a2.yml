@@ -1,0 +1,54 @@
+name: RenderChunk R4 and Actor A2 Shaderc
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/renderer]
+    paths:
+      - 'tools/renderer_r4.py'
+      - '.github/workflows/renderer-r4-actor-a2.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check generator
+        run: python -m py_compile tools/renderer_r4.py tools/validate_renderer_r3.py
+      - name: Fetch and verify RenderDragon Shaderc
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 https://github.com/devendrn/newb-shader/releases/download/dev/shaderc-linux-x64 -o "$RUNNER_TEMP/shaderc"
+          echo "7b0b2679d788f3d86cfdb8afe33f545e992465b94127b5e6bd85807b261ff87b  $RUNNER_TEMP/shaderc" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/shaderc"
+          "$RUNNER_TEMP/shaderc" -v
+      - name: Reconstruct all variants and validate GLES
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          R3_URL: ${{ secrets.RENDERER_R3_ACTOR_A1_URL }}
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          if [ -z "$R3_URL" ]; then
+            echo "::error::Configure an authorized R3/A1 input URL."
+            exit 1
+          fi
+          python -m pip install lazurite==0.13.0
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 "$R3_URL" -o "$RUNNER_TEMP/r3.mcpack"
+          python tools/renderer_r4.py "$RUNNER_TEMP/r3.mcpack" "$RUNNER_TEMP/shaderc" "$RUNNER_TEMP/r4"
+          python tools/validate_renderer_r3.py "$RUNNER_TEMP/r4"
+      - name: Publish reports only
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderer-r4-actor-a2-audit
+          path: |
+            ${{ runner.temp }}/r4/report.json
+            ${{ runner.temp }}/r4/egl-report.json
+          if-no-files-found: warn
